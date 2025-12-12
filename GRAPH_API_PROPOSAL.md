@@ -154,9 +154,9 @@ flowchart TB
 #### Step 1.4: Note Required Values
 
 ```
-TENANT_ID=b5fb836d-3d02-496c-90ae-705773956e13
-CLIENT_ID=27c24ac5-4175-4013-987e-c40832e8775a
-CLIENT_SECRET=r4X8Q~eNgoXvRFsppMgxj4IG1b46UyWsZGZ3-b1M
+TENANT_ID=....
+CLIENT_ID=....
+CLIENT_SECRET=....
 ```
 
 ---
@@ -449,9 +449,9 @@ Value               arn:aws:secretsmanager:us-east-1:973435562475:secret:email-a
 Create a subscription:
 
 ```
-curl -X POST https://r90gyb4qel.execute-api.us-east-1.amazonaws.com/dev/subscriptions \
+curl -X POST https://[api-id].execute-api.us-east-1.amazonaws.com/dev/subscriptions \
     -H "Content-Type: application/json" \
     -d '{"userEmail": "dsandor@devsql.com", "webhookUrl": 
-  "https://r90gyb4qel.execute-api.us-east-1.amazonaws.com/dev/webhook"}'
+  "https://[api-id].execute-api.us-east-1.amazonaws.com/dev/webhook"}'
 ```
 
