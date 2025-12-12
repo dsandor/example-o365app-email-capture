@@ -1,0 +1,41 @@
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "email-archive"
+region = "us-east-1"
+resolve_s3 = true
+s3_prefix = "email-archive"
+confirm_changeset = true
+capabilities = "CAPABILITY_IAM CAPABILITY_AUTO_EXPAND"
+parameter_overrides = "Environment=\"dev\" LogLevel=\"debug\""
+
+[default.build.parameters]
+cached = true
+parallel = true
+
+[default.validate.parameters]
+lint = true
+
+[default.sync.parameters]
+watch = true
+
+[default.local_start_api.parameters]
+warm_containers = "EAGER"
+
+[staging.deploy.parameters]
+stack_name = "email-archive-staging"
+region = "us-east-1"
+resolve_s3 = true
+s3_prefix = "email-archive-staging"
+confirm_changeset = true
+capabilities = "CAPABILITY_IAM CAPABILITY_AUTO_EXPAND"
+parameter_overrides = "Environment=\"staging\" LogLevel=\"info\""
+
+[prod.deploy.parameters]
+stack_name = "email-archive-prod"
+region = "us-east-1"
+resolve_s3 = true
+s3_prefix = "email-archive-prod"
+confirm_changeset = true
+capabilities = "CAPABILITY_IAM CAPABILITY_AUTO_EXPAND"
+parameter_overrides = "Environment=\"prod\" LogLevel=\"warn\""

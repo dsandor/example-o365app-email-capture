@@ -1,0 +1,290 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Email Archive Service - Microsoft Graph Webhook Integration
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+    - dev
+    - staging
+    - prod
+  LogLevel:
+    Type: String
+    Default: debug
+    AllowedValues:
+    - debug
+    - info
+    - warn
+    - error
+Globals:
+  Function:
+    Timeout: 30
+    MemorySize: 256
+    Runtime: provided.al2023
+    Architectures:
+    - arm64
+    Environment:
+      Variables:
+        ENVIRONMENT:
+          Ref: Environment
+        LOG_LEVEL:
+          Ref: LogLevel
+Resources:
+  AzureCredentialsSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name:
+        Fn::Sub: ${AWS::StackName}/azure-credentials
+      Description: Azure AD credentials for Microsoft Graph API
+      SecretString: '{"tenant_id":"","client_id":"","client_secret":"","client_state":"change-me-to-a-random-secret"}'
+  EmailNotificationQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName:
+        Fn::Sub: ${AWS::StackName}-email-notifications
+      VisibilityTimeout: 120
+      MessageRetentionPeriod: 86400
+      RedrivePolicy:
+        deadLetterTargetArn:
+          Fn::GetAtt:
+          - EmailNotificationDLQ
+          - Arn
+        maxReceiveCount: 3
+  EmailNotificationDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName:
+        Fn::Sub: ${AWS::StackName}-email-notifications-dlq
+      MessageRetentionPeriod: 1209600
+  SubscriptionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName:
+        Fn::Sub: ${AWS::StackName}-subscriptions
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+      - AttributeName: subscriptionId
+        AttributeType: S
+      - AttributeName: userEmail
+        AttributeType: S
+      KeySchema:
+      - AttributeName: subscriptionId
+        KeyType: HASH
+      GlobalSecondaryIndexes:
+      - IndexName: userEmail-index
+        KeySchema:
+        - AttributeName: userEmail
+          KeyType: HASH
+        Projection:
+          ProjectionType: ALL
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+  ApiGateway:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name:
+        Fn::Sub: ${AWS::StackName}-api
+      StageName:
+        Ref: Environment
+      TracingEnabled: true
+      AccessLogSetting:
+        DestinationArn:
+          Fn::GetAtt:
+          - ApiGatewayLogGroup
+          - Arn
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","requestTime":"$context.requestTime","httpMethod":"$context.httpMethod","path":"$context.path","status":"$context.status","responseLength":"$context.responseLength","integrationLatency":"$context.integrationLatency"}'
+  ApiGatewayLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName:
+        Fn::Sub: /aws/apigateway/${AWS::StackName}
+      RetentionInDays: 30
+  WebhookFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName:
+        Fn::Sub: ${AWS::StackName}-webhook
+      CodeUri: WebhookFunction
+      Handler: bootstrap
+      Description: Handles incoming Microsoft Graph webhook notifications
+      Environment:
+        Variables:
+          SQS_QUEUE_URL:
+            Ref: EmailNotificationQueue
+          CLIENT_STATE_SECRET:
+            Fn::Sub: '{{resolve:secretsmanager:${AzureCredentialsSecret}:SecretString:client_state}}'
+      Policies:
+      - SQSSendMessagePolicy:
+          QueueName:
+            Fn::GetAtt:
+            - EmailNotificationQueue
+            - QueueName
+      - AWSSecretsManagerGetSecretValuePolicy:
+          SecretArn:
+            Ref: AzureCredentialsSecret
+      Events:
+        Webhook:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: ApiGateway
+            Path: /webhook
+            Method: POST
+    Metadata:
+      BuildMethod: go1.x
+      SamResourceId: WebhookFunction
+  WebhookFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName:
+        Fn::Sub: /aws/lambda/${WebhookFunction}
+      RetentionInDays: 30
+  SubscriptionFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName:
+        Fn::Sub: ${AWS::StackName}-subscription
+      CodeUri: SubscriptionFunction
+      Handler: bootstrap
+      Description: Manages Microsoft Graph subscriptions
+      Environment:
+        Variables:
+          SUBSCRIPTIONS_TABLE:
+            Ref: SubscriptionsTable
+          AZURE_CREDENTIALS_SECRET:
+            Ref: AzureCredentialsSecret
+      Policies:
+      - DynamoDBCrudPolicy:
+          TableName:
+            Ref: SubscriptionsTable
+      - AWSSecretsManagerGetSecretValuePolicy:
+          SecretArn:
+            Ref: AzureCredentialsSecret
+      Events:
+        CreateSubscription:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: ApiGateway
+            Path: /subscriptions
+            Method: POST
+        ListSubscriptions:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: ApiGateway
+            Path: /subscriptions
+            Method: GET
+        DeleteSubscription:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: ApiGateway
+            Path: /subscriptions/{subscriptionId}
+            Method: DELETE
+    Metadata:
+      BuildMethod: go1.x
+      SamResourceId: SubscriptionFunction
+  SubscriptionRenewalFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName:
+        Fn::Sub: ${AWS::StackName}-subscription-renewal
+      CodeUri: SubscriptionRenewalFunction
+      Handler: bootstrap
+      Description: Renews expiring Microsoft Graph subscriptions
+      Environment:
+        Variables:
+          SUBSCRIPTIONS_TABLE:
+            Ref: SubscriptionsTable
+          AZURE_CREDENTIALS_SECRET:
+            Ref: AzureCredentialsSecret
+          WEBHOOK_URL:
+            Fn::Sub: https://${ApiGateway}.execute-api.${AWS::Region}.amazonaws.com/${Environment}/webhook
+      Policies:
+      - DynamoDBCrudPolicy:
+          TableName:
+            Ref: SubscriptionsTable
+      - AWSSecretsManagerGetSecretValuePolicy:
+          SecretArn:
+            Ref: AzureCredentialsSecret
+      Events:
+        RenewSubscriptions:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 hour)
+            Description: Renew expiring subscriptions
+            Enabled: true
+    Metadata:
+      BuildMethod: go1.x
+      SamResourceId: SubscriptionRenewalFunction
+    DependsOn: ApiGateway
+  SubscriptionRenewalFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName:
+        Fn::Sub: /aws/lambda/${SubscriptionRenewalFunction}
+      RetentionInDays: 30
+  SubscriptionFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName:
+        Fn::Sub: /aws/lambda/${SubscriptionFunction}
+      RetentionInDays: 30
+  EmailFetcherFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName:
+        Fn::Sub: ${AWS::StackName}-email-fetcher
+      CodeUri: EmailFetcherFunction
+      Handler: bootstrap
+      Description: Fetches email content from Microsoft Graph
+      Environment:
+        Variables:
+          AZURE_CREDENTIALS_SECRET:
+            Ref: AzureCredentialsSecret
+      Policies:
+      - AWSSecretsManagerGetSecretValuePolicy:
+          SecretArn:
+            Ref: AzureCredentialsSecret
+      Events:
+        SQSEvent:
+          Type: SQS
+          Properties:
+            Queue:
+              Fn::GetAtt:
+              - EmailNotificationQueue
+              - Arn
+            BatchSize: 10
+    Metadata:
+      BuildMethod: go1.x
+      SamResourceId: EmailFetcherFunction
+  EmailFetcherFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName:
+        Fn::Sub: /aws/lambda/${EmailFetcherFunction}
+      RetentionInDays: 30
+Outputs:
+  ApiEndpoint:
+    Description: API Gateway endpoint URL
+    Value:
+      Fn::Sub: https://${ApiGateway}.execute-api.${AWS::Region}.amazonaws.com/${Environment}
+  WebhookUrl:
+    Description: Webhook URL for Microsoft Graph subscriptions
+    Value:
+      Fn::Sub: https://${ApiGateway}.execute-api.${AWS::Region}.amazonaws.com/${Environment}/webhook
+  SubscriptionsTableName:
+    Description: DynamoDB table for subscriptions
+    Value:
+      Ref: SubscriptionsTable
+  EmailNotificationQueueUrl:
+    Description: SQS queue URL for email notifications
+    Value:
+      Ref: EmailNotificationQueue
+  AzureCredentialsSecretArn:
+    Description: ARN of the Azure credentials secret
+    Value:
+      Ref: AzureCredentialsSecret

@@ -1,0 +1,43 @@
+# Secrets documentation (may contain actual values)
+SECRETS.md
+
+# SAM build artifacts
+.aws-sam/
+
+# Go binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+bootstrap
+
+# Go test artifacts
+*.test
+*.out
+
+# Go dependency directories
+vendor/
+
+# IDE files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Environment files
+.env
+.env.local
+.env.*.local
+*.env
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.temp
